@@ -1,0 +1,23 @@
+name: macOS
+on:
+  push:
+    paths: ["macos/**", ".github/workflows/macos.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash macos/build.sh test
+      - name: Chụp giao diện
+        run: macos/build/SuperFind.app/Contents/MacOS/SuperFind --snap /Applications xcode macos/build/snap.png
+      - run: ditto -c -k --keepParent macos/build/SuperFind.app macos/build/SuperFind-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SuperFind-macOS
+          path: |
+            macos/build/SuperFind-macOS.zip
+            macos/build/snap.png
