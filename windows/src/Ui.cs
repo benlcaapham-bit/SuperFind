@@ -233,6 +233,7 @@ namespace SuperFind
         string hotkey = "";
         Filter filter = Filter.All;
         bool granting, shown;
+        bool autoSelected; // chữ đang được bôi đen là do app tự chọn lúc mở
         volatile bool quitting;
         int modal;
 
@@ -259,7 +260,8 @@ namespace SuperFind
             box.BorderStyle = BorderStyle.None; box.Font = new Font("Segoe UI", 18f);
             box.BackColor = theme.Back; box.ForeColor = theme.Text;
             box.SetBounds(S(20), S(16), S(820), S(36));
-            box.TextChanged += delegate { pending = null; Ask(); };
+            box.TextChanged += delegate { pending = null; autoSelected = false; Ask(); };
+            box.MouseDown += delegate { autoSelected = false; };
             box.HandleCreated += delegate { SendMessage(box.Handle, 0x1501, (IntPtr)1, "Gõ tên ứng dụng, file hoặc thư mục…"); };
             Controls.Add(box);
 
@@ -394,7 +396,7 @@ namespace SuperFind
             engine.Fast = true; apps.RefreshIfOld();
             Show(); WindowState = FormWindowState.Normal;
             SetForegroundWindow(Handle); Activate();
-            box.Focus(); box.SelectAll();
+            box.Focus(); box.SelectAll(); autoSelected = true;
             OnTimer();
         }
 
@@ -442,7 +444,7 @@ namespace SuperFind
                 case Keys.Enter: OnCurrent(delegate(Hit h) { Open(h, false); }); return true;
                 case Keys.Control | Keys.Enter: OnCurrent(RevealItem); return true;
                 case Keys.Control | Keys.C:
-                    if (box.SelectionLength > 0) break;
+                    if (box.SelectionLength > 0 && !autoSelected) break;
                     OnCurrent(CopyPath); return true;
                 case Keys.Control | Keys.Back: box.Clear(); return true;
             }

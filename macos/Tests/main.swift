@@ -33,6 +33,13 @@ func unit(_ work: String) {
     ix.add(app, "notes.dat", dir: false)
     check(find(ix, "notes").hits.first?.isApp == true && find(ix, "notes", .apps).total == 1, "nhận ra gói .app")
     check(ix.resolve("/Dự Án".precomposedStringWithCanonicalMapping).index == proj && ix.resolve("/Dự Án".decomposedStringWithCanonicalMapping).exact, "lần đường dẫn NFC và NFD")
+    let lib = ix.add(c, "Library", dir: true)
+    let cloud = ix.add(ix.add(lib, "Mobile Documents", dir: true), "Docs", dir: true)
+    ix.add(lib, "hoadon hethong.pdf", dir: false)
+    ix.add(cloud, ".Hoá đơn.pdf.icloud", dir: false)
+    let inv = find(ix, "hoa", .docs).hits
+    check(inv.first?.name == "Hoá đơn.pdf" && inv.first?.path == "/Library/Mobile Documents/Docs/.Hoá đơn.pdf.icloud", "file iCloud chưa tải về hiện tên thật")
+    check((find(ix, "hoa").hits.first?.score ?? 0) - (find(ix, "hoadon").hits.first?.score ?? 0) > 250, "file iCloud Drive không bị hạ điểm như thư mục hệ thống")
     ix.kill(proj)
     check(find(ix, "bao cao").total == 1 && !ix.resolve("/Dự Án").exact, "xoá thư mục thì con biến mất")
     let file = work + "/index.bin"
@@ -101,6 +108,11 @@ func live(_ given: String) {
     until("liên kết vòng lặp không bị đi vào") { find(ix, "loop").total == 1 && find(ix, "qzxdeep").total == 1 }
     for i in 0..<3000 { put(w + "/b/qzxbulk\(i)") }
     until("3000 file mới") { find(ix, "qzxbulk").total == 3000 }
+    // MustScanSubDirs: xét lại cả cây, không nhân đôi, không mất mục nào
+    let n = find(ix, "qzx").total
+    up.apply([w: true])
+    check(find(ix, "qzx").total == n, "xét lại cả cây giữ nguyên \(n) mục")
+    check(!up.apply([w: true]) { true }, "dừng được giữa chừng")
     watch.stop()
 }
 

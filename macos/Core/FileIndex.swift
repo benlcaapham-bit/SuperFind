@@ -42,7 +42,8 @@ struct SearchResult { var hits: [Hit] = []; var total = 0; var ms = 0.0 }
 final class FileIndex {
     static let fDir: UInt8 = 1, fDead: UInt8 = 2, fNoise: UInt8 = 4, fExcluded: UInt8 = 8, fHidden: UInt8 = 16
     static let fPackage: UInt8 = 32 // bên trong gói .app, .framework…: hạ điểm phần con
-    private static let magic: UInt32 = 0x5346_4D31
+    static let fOwn: UInt8 = 64     // iCloud Drive, Google Drive…: file của người dùng dù nằm trong ~/Library
+    private static let magic: UInt32 = 0x5346_4D32
 
     private var rw = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1)
     private let parentB = Buf<Int32>(), foldOff = Buf<Int64>(), origOff = Buf<Int64>()
@@ -85,8 +86,10 @@ final class FileIndex {
         let i = Int32(count)
         let len = min(name.count, 2000)
         let src = name.baseAddress!
+        // File iCloud chưa tải về trên macOS 13 mang tên ".tên thật.icloud": tìm theo tên thật
+        let ghost = !dir && Self.isPlaceholder(src, len)
         let fl = tmp.withUnsafeMutableBufferPointer { t in
-            Fold.map.withUnsafeBufferPointer { Fold.fold(src, len, into: t.baseAddress!, $0.baseAddress!) }
+            Fold.map.withUnsafeBufferPointer { Fold.fold(ghost ? src + 1 : src, ghost ? len - 8 : len, into: t.baseAddress!, $0.baseAddress!) }
         }
         foldOff.append(Int64(foldB.n)); foldLen.append(UInt16(fl))
         tmp.withUnsafeBufferPointer { foldB.append($0.baseAddress!, fl) }
@@ -98,7 +101,7 @@ final class FileIndex {
         inoB.append(dir ? ino : 0)
 
         var f: UInt8 = 0
-        if len > 0 && src[0] == 46 { f |= Self.fHidden }
+        if len > 0 && src[0] == 46 && !ghost { f |= Self.fHidden }
         var c = Cat.other
         if dir {
             f |= Self.fDir
@@ -107,6 +110,7 @@ final class FileIndex {
             let top = par >= 0 && parentB.p[Int(par)] < 0
             if fn == ".trash" || fn == ".trashes" { f |= Self.fExcluded }
             if Self.noiseAny.contains(fn) || (top && Self.noiseTop.contains(fn)) { f |= Self.fNoise }
+            if fn == "mobile documents" || fn == "cloudstorage" { f |= Self.fOwn }
             if let dot = fn.lastIndex(of: "."), dot != fn.startIndex {
                 let ext = String(fn[fn.index(after: dot)...])
                 if Self.packages.contains(ext) { f |= Self.fPackage }
@@ -125,6 +129,10 @@ final class FileIndex {
     func add(_ par: Int32, _ name: String, dir: Bool, ino: UInt64 = 0) -> Int32 {
         let b = Array(name.utf8) + [0]
         return b.withUnsafeBufferPointer { add(par, UnsafeBufferPointer(start: $0.baseAddress!, count: b.count - 1), dir: dir, ino: ino) }
+    }
+
+    private static func isPlaceholder(_ p: UnsafePointer<UInt8>, _ n: Int) -> Bool {
+        n > 8 && p[0] == 46 && memcmp(p + n - 7, ".icloud", 7) == 0
     }
 
     func kill(_ i: Int32) {
@@ -160,6 +168,10 @@ final class FileIndex {
     }
     private func key(_ par: Int32, _ name: String) -> UInt64 {
         var h = Self.seed(par)
+        if name.utf8.allSatisfy({ $0 < 0x80 }) {
+            for b in name.utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01B3 }
+            return h
+        }
         for b in name.precomposedStringWithCanonicalMapping.utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01B3 }
         return h
     }
@@ -372,7 +384,12 @@ final class FileIndex {
                     var acc = Int(ms[i])
                     if acc == 0 || fg[i] & (Self.fDead | Self.fExcluded) != 0 || !Self.pass(q.filter, ct[i]) { continue }
                     var f: UInt8 = 0, depth = 0, p = par[i]
-                    while p >= 0 && depth < 4096 { acc |= Int(ms[Int(p)]); f |= fg[Int(p)]; depth += 1; p = par[Int(p)] }
+                    while p >= 0 && depth < 4096 {
+                        acc |= Int(ms[Int(p)])
+                        // Trên kho đám mây thì không tính là thư mục hệ thống nữa
+                        f |= f & Self.fOwn != 0 ? fg[Int(p)] & ~Self.fNoise : fg[Int(p)]
+                        depth += 1; p = par[Int(p)]
+                    }
                     if acc != full || f & (Self.fDead | Self.fExcluded) != 0 { continue }
                     top.total += 1
                     var s = Self.scoreName(fp + Int(fo[i]), Int(fl[i]), q)
@@ -400,7 +417,9 @@ final class FileIndex {
             for v in all.h.sorted(by: >) {
                 let i = Int32.max - Int32(v & 0xFFFF_FFFF)
                 let isDir = flags(i) & Self.fDir != 0
-                r.hits.append(Hit(name: parent(i) < 0 ? "/" : name(i), dir: parent(i) < 0 ? "" : path(parent(i)), path: path(i),
+                var shown = parent(i) < 0 ? "/" : name(i)
+                if !isDir && shown.hasPrefix(".") && shown.hasSuffix(".icloud") && shown.utf8.count > 8 { shown = String(shown.dropFirst().dropLast(7)) }
+                r.hits.append(Hit(name: shown, dir: parent(i) < 0 ? "" : path(parent(i)), path: path(i),
                                   isDir: isDir, isApp: isDir && catB.p[Int(i)] == Cat.program.rawValue, score: Int(v >> 32)))
             }
             return r

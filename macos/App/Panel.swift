@@ -112,6 +112,7 @@ final class Controller: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NS
     private var shownGen = 0, shownText: String?, shownFilter = Filter.all
     private var result = SearchResult(), words: [String] = []
     private var pending: ((Hit) -> Void)?
+    private var autoSelected = false // chữ đang được bôi đen là do app tự chọn lúc mở
     private weak var seenIndex: FileIndex?
     private var seenChanges = -1
 
@@ -173,6 +174,7 @@ final class Controller: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NS
     func toggle() { if panel.isVisible && panel.isKeyWindow { hide() } else { show() } }
 
     func show() {
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         let at = NSEvent.mouseLocation
         let s = (NSScreen.screens.first { NSMouseInRect(at, $0.frame, false) } ?? NSScreen.main)?.visibleFrame ?? .zero
         panel.setFrameOrigin(NSPoint(x: s.midX - panel.frame.width / 2, y: s.minY + (s.height - panel.frame.height) * 2 / 3))
@@ -180,14 +182,19 @@ final class Controller: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NS
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(box)
         box.selectText(nil)
+        autoSelected = true
         tick()
     }
-    func hide() { panel.orderOut(nil) }
-    func windowDidResignKey(_ n: Notification) { if !keepOpen { hide() } }
+    /// Trả bàn phím về app trước đó nếu SuperFind đang là app chính
+    func hide() {
+        panel.orderOut(nil)
+        if NSApp.isActive && NSApp.modalWindow == nil { NSApp.hide(nil) }
+    }
+    func windowDidResignKey(_ n: Notification) { if !keepOpen { panel.orderOut(nil) } }
 
     // MARK: Bàn phím
 
-    func controlTextDidChange(_ n: Notification) { pending = nil; ask() }
+    func controlTextDidChange(_ n: Notification) { pending = nil; autoSelected = false; ask() }
 
     func control(_ c: NSControl, textView: NSTextView, doCommandBy s: Selector) -> Bool {
         switch s {
@@ -208,12 +215,14 @@ final class Controller: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NS
     private func key(_ e: NSEvent) -> Bool {
         guard e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad]) == .command else { return false }
         if e.keyCode == 36 { onCurrent { self.reveal($0) }; return true }
-        switch e.charactersIgnoringModifiers {
+        switch e.charactersIgnoringModifiers?.lowercased() {
         case "c":
-            if let ed = box.currentEditor(), ed.selectedRange.length > 0 { ed.copy(nil) } else { onCurrent { self.copyPath($0) } }
+            if !autoSelected, let ed = box.currentEditor(), ed.selectedRange.length > 0 { ed.copy(nil) } else { onCurrent { self.copyPath($0) } }
         case "v": box.currentEditor()?.paste(nil)
         case "x": box.currentEditor()?.cut(nil)
-        case "a": box.currentEditor()?.selectAll(nil)
+        case "a":
+            autoSelected = false
+            box.currentEditor()?.selectAll(nil)
         case "w": hide()
         default: return false
         }
@@ -311,6 +320,7 @@ final class Controller: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NS
         hint.isHidden = !r.hits.isEmpty
         hint.stringValue = q.isEmpty
             ? "Gõ một từ khoá, không cần dấu.\n\n↩ mở   ·   ⌘↩ hiện trong Finder   ·   ⌘C chép đường dẫn   ·   ⇥ đổi bộ lọc   ·   esc ẩn" + (hotkey.isEmpty ? "" : "\n\nGọi lại bất cứ lúc nào bằng " + hotkey)
+            : !engine.started ? "Chưa quét ổ đĩa nên mới tìm được ứng dụng.\nBấm “Cấp quyền xem toàn bộ máy” ở góc dưới để bắt đầu."
             : engine.scanning ? "Chưa thấy, đang quét tiếp…" : "Không tìm thấy"
         showStatus()
         let p = pending
@@ -327,7 +337,8 @@ final class Controller: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NS
         }
         if engine.scanning { s += " · đang quét ổ đĩa…" }
         status.stringValue = engine.notice ?? s
-        grant.isHidden = ix.full || Disk.hasFullAccess
+        if !engine.started { status.stringValue = "Chưa quét ổ đĩa" }
+        grant.isHidden = Disk.hasFullAccess
     }
 
     private func tick() {

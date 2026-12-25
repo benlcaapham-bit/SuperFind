@@ -7,13 +7,14 @@ final class AppList {
     private var apps: [App] = []
     private var loaded = Date.distantPast
     private var loading = false
+    var onLoad: () -> Void = {}
 
     func refreshIfOld() {
         lock.lock()
         let go = !loading && Date().timeIntervalSince(loaded) > 300
         if go { loading = true }
         lock.unlock()
-        if go { DispatchQueue.global(qos: .utility).async { self.load() } }
+        if go { DispatchQueue.global(qos: .utility).async { self.load(); DispatchQueue.main.async { self.onLoad() } } }
     }
 
     func load() {
@@ -30,7 +31,8 @@ final class AppList {
         var r: [App] = []
         for p in paths {
             let file = ((p as NSString).lastPathComponent as NSString).deletingPathExtension
-            if !seen.insert(p).inserted { continue }
+            // /Applications/Safari.app chỉ là liên kết tới bản trong /System
+            if !seen.insert(URL(fileURLWithPath: p).resolvingSymlinksInPath().path + "\n" + file).inserted { continue }
             var shown = fm.displayName(atPath: p)
             if shown.hasSuffix(".app") { shown.removeLast(4) }
             let f = Fold.string(file)
@@ -47,7 +49,7 @@ final class AppList {
         return list.compactMap { a in
             var s = a.keys.compactMap { FileIndex.scoreText($0, q) }.max()
             if s == nil, q.terms.count == 1, q.terms[0].count >= 2, a.initials.starts(with: q.terms[0]) { s = 300 } // "vsc" -> Visual Studio Code
-            guard let v = s else { return nil }
+            guard let v = s, FileManager.default.fileExists(atPath: a.path) else { return nil }
             return Hit(name: a.name, dir: (a.path as NSString).deletingLastPathComponent, path: a.path, isDir: true, isApp: true,
                        score: v + (v >= 300 ? 1200 : 300) - min(a.keys[0].count, 80))
         }
