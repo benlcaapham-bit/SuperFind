@@ -12,15 +12,15 @@ Không cần cài thêm gì: trình biên dịch có sẵn trong Windows (.NET F
 
 ## Cài đặt trên macOS
 
-> Bản macOS chưa được biên dịch và chạy thử trên máy Mac.
+> Bản macOS được build và kiểm thử tự động trên máy Mac của GitHub, nhưng chưa được dùng thử bằng tay.
 
 1. Cài Command Line Tools: `xcode-select --install`.
 2. Chạy `bash macos/build.sh`, rồi kéo `macos/build/SuperFind.app` vào thư mục Applications và mở.
 3. App sẽ hỏi quyền **Truy cập toàn bộ ổ đĩa**. Bật SuperFind trong Cài đặt hệ thống rồi mở lại app. Không cấp thì app chỉ quét phần được phép.
 
-App chỉ ký tạm (ad-hoc): mỗi lần build lại phải cấp quyền lại, và mang sang máy Mac khác thì macOS sẽ chặn lần mở đầu tiên.
+App chỉ ký tạm (ad-hoc): mỗi lần build lại phải xoá SuperFind khỏi danh sách quyền (nút −) rồi thêm lại, và mang sang máy Mac khác thì macOS sẽ chặn lần mở đầu tiên.
 
-Phím trên Mac: ⌥Space gọi / ẩn, ↩ mở, ⌘↩ hiện trong Finder, ⌘C chép đường dẫn, ⇥ đổi bộ lọc, esc ẩn.
+Phím trên Mac: ⌥Space gọi / ẩn, ↩ mở, ⌘↩ hiện trong Finder, ⌘C chép đường dẫn, ⇥ đổi bộ lọc, esc ẩn. Đổi phím gọi trong menu kính lúp → Phím gọi nhanh.
 
 ## Cách dùng (Windows)
 

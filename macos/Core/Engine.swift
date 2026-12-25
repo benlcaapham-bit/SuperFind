@@ -114,16 +114,18 @@ enum Scanner {
 struct Updater {
     let ix: FileIndex
     private(set) var killedDir = false
+    private let pool = (0..<256).map { _ in Listing() }
 
     init(_ ix: FileIndex) { self.ix = ix }
 
     mutating func takeKilledDir() -> Bool { defer { killedDir = false }; return killedDir }
 
-    /// `dirty`: đường dẫn -> có phải xét cả cây con không
-    mutating func apply(_ dirty: [String: Bool]) {
+    /// `dirty`: đường dẫn -> có phải xét cả cây con không. Trả false nếu bị dừng giữa chừng.
+    @discardableResult
+    mutating func apply(_ dirty: [String: Bool], cancelled: () -> Bool = { false }) -> Bool {
         var next: [Int32: Bool] = [:]
         for (path, deep) in dirty {
-            var p = path
+            var p = path == "/System/Volumes/Data" ? "/" : path
             if p.hasPrefix("/System/Volumes/Data/") { p = String(p.dropFirst("/System/Volumes/Data".count)) }
             if Disk.skip.contains(where: { p == $0 || p.hasPrefix($0 + "/") }) { continue }
             // Thư mục chưa biết: liệt kê lại cha gần nhất, nó sẽ được phát hiện là mới
@@ -132,23 +134,30 @@ struct Updater {
         }
         var rounds = 0
         while !next.isEmpty && rounds < 4096 {
-            next = sync(next)
+            let level = next.keys.filter { ix.reachable($0) }
+            let kids = ix.children(of: level)
+            var found: [Int32: Bool] = [:]
+            // Chia lô để không giữ cả một tầng thư mục khổng lồ trong RAM và không khoá chỉ mục quá lâu
+            for a in stride(from: 0, to: level.count, by: pool.count) {
+                if cancelled() { return false }
+                autoreleasepool { sync(Array(level[a..<min(a + pool.count, level.count)]), next, kids, &found) }
+            }
+            next = found
             rounds += 1
         }
+        return true
     }
 
-    private mutating func sync(_ dirty: [Int32: Bool]) -> [Int32: Bool] {
-        let dirs = dirty.keys.filter { ix.reachable($0) }
-        if dirs.isEmpty { return [:] }
+    private mutating func sync(_ batch: [Int32], _ dirty: [Int32: Bool], _ kids: [Int32: [Int32]], _ next: inout [Int32: Bool]) {
+        let dirs = batch.filter { ix.reachable($0) }
+        if dirs.isEmpty { return }
         let paths = dirs.map { ix.path($0) }
-        let lists = dirs.map { _ in Listing() }
+        let lists = pool
         var status = [Listing.Status](repeating: .failed, count: dirs.count)
         status.withUnsafeMutableBufferPointer { s in
             let out = s.baseAddress!
             DispatchQueue.concurrentPerform(iterations: dirs.count) { k in out[k] = lists[k].read(paths[k]) }
         }
-        let kids = ix.children(of: dirs)
-        var next: [Int32: Bool] = [:]
         var killed = false
         ix.write {
             var changed = false
@@ -179,7 +188,6 @@ struct Updater {
             if changed { ix.changes += 1 }
         }
         if killed { killedDir = true }
-        return next
     }
 }
 
@@ -280,14 +288,16 @@ final class Engine {
     }
 
     private func run() {
-        let access = Disk.hasFullAccess
         var up: Updater?
         var watcher: Watcher?
         var saved = -1
-        if let ix = FileIndex.load(file) {
+        if let ix = autoreleasepool(invoking: { FileIndex.load(file) }) {
+            let access = Disk.hasFullAccess
             use(ix) // dùng được ngay, kể cả khi sắp phải quét lại
             if !ix.volume.isEmpty && ix.volume == Disk.eventStore() && (ix.full || !access) {
                 up = Updater(ix); saved = ix.changes
+                // Mất quyền: từ giờ có thay đổi không thấy được, nên khi có quyền lại phải quét lại
+                if ix.full && !access { ix.full = false; saved = -1 }
                 watcher = Watcher(since: ix.eventId)
             }
         }
@@ -299,7 +309,7 @@ final class Engine {
                 let ix = FileIndex()
                 ix.volume = Disk.eventStore()
                 ix.eventId = FSEventsGetCurrentEventId() // lấy TRƯỚC khi quét để không lọt thay đổi
-                ix.full = access
+                ix.full = Disk.hasFullAccess
                 if current.count == 0 { use(ix) } // lần đầu: tìm được ngay trên phần đã quét
                 Scanner.scan(ix) { self.stopping }
                 sync { _scanning = false }
@@ -313,7 +323,7 @@ final class Engine {
             }
             let ev = watcher!.take()
             if ev.lost { sync { _rescan = true }; continue }
-            if !ev.dirty.isEmpty { up!.apply(ev.dirty) }
+            if !ev.dirty.isEmpty && !autoreleasepool(invoking: { up!.apply(ev.dirty) { self.stopping } }) { break }
             up!.ix.eventId = ev.last
             if Date().timeIntervalSince(lastCount) > 60 {
                 if up!.takeKilledDir() { up!.ix.recountDead() }
