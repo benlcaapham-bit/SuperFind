@@ -27,7 +27,7 @@ namespace SuperFind
             if (a.Length == 2 && a[0] == "bench") { Bench(a[1]); return 0; }
             string work = Path.Combine(Path.GetFullPath(a[0]), "tn_test_" + DateTime.Now.ToString("HHmmss"));
             Directory.CreateDirectory(work);
-            Unit(work); Live(work);
+            Unit(work); Live(work); GlassTest();
             Console.WriteLine(fails == 0 ? "TẤT CẢ ĐẠT" : fails + " LỖI");
             return fails;
         }
@@ -141,6 +141,38 @@ namespace SuperFind
             for (int i = 0; i < 3000; i++) File.WriteAllText(w + @"\b\qzxbulk" + i, "");
             Stopwatch sw = Stopwatch.StartNew(); up.Tick(); long ms = sw.ElapsedMilliseconds;
             Check(Find(ix, "qzxbulk", Filter.All).Total == 3000, "3000 file mới (" + ms + " ms)");
+        }
+
+        // Chữ phải đọc được trên mọi hình nền, kể cả dòng đang chọn
+        static void GlassTest()
+        {
+            const int W = 760, H = 616;
+            int m = Glass.Margin(1);
+            System.Drawing.Color[][] walls = {
+                new[] { System.Drawing.Color.White, System.Drawing.Color.White }, new[] { System.Drawing.Color.Black, System.Drawing.Color.Black },
+                new[] { System.Drawing.Color.Black, System.Drawing.Color.White }, new[] { System.Drawing.Color.Blue, System.Drawing.Color.Yellow },
+                new[] { System.Drawing.Color.Red, System.Drawing.Color.Cyan }, new[] { System.Drawing.Color.Lime, System.Drawing.Color.Magenta }, new[] { System.Drawing.Color.Gray, System.Drawing.Color.DarkOrange } };
+            foreach (bool dark in new[] { false, true })
+            {
+                double worst = 99; long ms = 0;
+                foreach (System.Drawing.Color[] c in walls)
+                    using (var b = new System.Drawing.Bitmap(W + 2 * m, H + 2 * m, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+                    {
+                        using (var g = System.Drawing.Graphics.FromImage(b)) using (var br = new System.Drawing.SolidBrush(c[1])) { g.Clear(c[0]); g.FillRectangle(br, 200, 150, 380, 300); }
+                        Theme t = Theme.Make(dark, false);
+                        Stopwatch sw = Stopwatch.StartNew();
+                        Glass gl = new Glass(b, W, H, 1, t);
+                        gl.Render(H, 32).Dispose();
+                        ms = sw.ElapsedMilliseconds;
+                        for (int y = 30; y < H - 30; y += 9) for (int x = 30; x < W - 30; x += 9)
+                        {
+                            var p = gl.At(x, y); double a = t.Select.A / 255.0;
+                            var s = System.Drawing.Color.FromArgb((int)(p.R * (1 - a) + t.Select.R * a), (int)(p.G * (1 - a) + t.Select.G * a), (int)(p.B * (1 - a) + t.Select.B * a));
+                            foreach (var ink in new[] { t.Text, t.Dim, t.Accent }) worst = Math.Min(worst, Math.Min(Glass.Contrast(ink, p), Glass.Contrast(ink, s)));
+                        }
+                    }
+                Check(worst >= 4.5, "chữ trên kính " + (dark ? "tối" : "sáng") + ": tương phản thấp nhất " + worst.ToString("0.0") + ":1 (dựng kính " + ms + " ms)");
+            }
         }
 
         static void Bench(string file)

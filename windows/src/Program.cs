@@ -19,14 +19,14 @@ namespace SuperFind
         // (không tham số)          mở cửa sổ; nếu đang chạy sẵn thì gọi cửa sổ đó lên
         // --hidden                 chạy ngầm ở khay hệ thống
         // --index <file>           quét toàn máy rồi thoát (được gọi với quyền quản trị)
-        // --snap <chỉ mục> <png> <bộ lọc> <từ khoá>   chụp giao diện để kiểm thử
+        // --snap <chỉ mục> <png> <bộ lọc> <từ khoá> <ảnh nền> <light|dark|solid>   chụp giao diện để kiểm thử
         [STAThread]
         static int Main(string[] args)
         {
             if (args.Length == 2 && args[0] == "--index") return Engine.BuildFull(args[1]);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            if (args.Length == 5 && args[0] == "--snap") return Snap(args);
+            if (args.Length == 7 && args[0] == "--snap") return Snap(args);
 
             EventWaitHandle ev = null;
             using (EventWaitHandle ack = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\SuperFind.Ack"))
@@ -75,8 +75,9 @@ namespace SuperFind
             e.UseForTest(FileIndex.Load(a[1]));
             AppList apps = new AppList();
             apps.Load();
-            using (MainForm f = new MainForm(e, apps))
-            using (Bitmap b = f.Snap(a[4], (Filter)int.Parse(a[3]))) b.Save(a[2], ImageFormat.Png);
+            using (Bitmap desk = new Bitmap(a[5]))
+            using (MainForm f = new MainForm(e, apps, Theme.Make(a[6] == "dark", a[6] == "solid")))
+            using (Bitmap b = f.Snap(a[4], (Filter)int.Parse(a[3]), desk)) b.Save(a[2], ImageFormat.Png);
             return 0;
         }
     }

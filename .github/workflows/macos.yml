@@ -7,13 +7,19 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15] # 26: kính thật của hệ thống; 15: giao diện dự phòng
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: bash macos/build.sh test
       - name: Chụp giao diện
-        run: macos/build/SuperFind.app/Contents/MacOS/SuperFind --snap /Applications xcode macos/build/snap.png
+        run: |
+          macos/build/SuperFind.app/Contents/MacOS/SuperFind --snap /Applications xcode macos/build/snap.png
+          DARK=1 macos/build/SuperFind.app/Contents/MacOS/SuperFind --snap /Applications xcode macos/build/dark.png
       - name: Quét cả máy và đo tốc độ
         run: macos/build/tests bench
       - name: Mở app thật, đợi quét xong
@@ -26,7 +32,7 @@ jobs:
       - run: ditto -c -k --keepParent macos/build/SuperFind.app macos/build/SuperFind-macOS.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: SuperFind-macOS
+          name: SuperFind-${{ matrix.os }}
           path: |
             macos/build/SuperFind-macOS.zip
-            macos/build/snap.png
+            macos/build/*.png

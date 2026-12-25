@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -12,25 +13,6 @@ using Microsoft.Win32;
 
 namespace SuperFind
 {
-    class Theme
-    {
-        public Color Back, Row, Text, Dim, Accent, Mark, Line;
-        public static Theme Current()
-        {
-            object v = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
-            bool dark = v is int && (int)v == 0;
-            Theme t = new Theme();
-            t.Back = dark ? Color.FromArgb(32, 33, 36) : Color.White;
-            t.Row = dark ? Color.FromArgb(52, 56, 64) : Color.FromArgb(229, 239, 252);
-            t.Text = dark ? Color.FromArgb(236, 237, 240) : Color.FromArgb(28, 30, 34);
-            t.Dim = dark ? Color.FromArgb(154, 160, 170) : Color.FromArgb(100, 106, 116);
-            t.Accent = dark ? Color.FromArgb(110, 168, 254) : Color.FromArgb(20, 98, 208);
-            t.Mark = dark ? Color.FromArgb(96, 82, 28) : Color.FromArgb(255, 233, 150);
-            t.Line = dark ? Color.FromArgb(62, 65, 72) : Color.FromArgb(222, 225, 230);
-            return t;
-        }
-    }
-
     // Danh sách kết quả tự vẽ: chỉ vẽ dòng đang thấy.
     class ResultList : Control
     {
@@ -39,6 +21,7 @@ namespace SuperFind
         public string[] Words = new string[0];
         public string EmptyText = "";
         public Theme Theme;
+        Bitmap glass, fadeTop, fadeBottom;   // mảnh kính ngay sau danh sách và hai dải mờ ở mép cuộn
         public IconLoader Icons;
         public event Action<Hit> Activated;
         public event Action<Hit, Point> Menu;
@@ -52,15 +35,41 @@ namespace SuperFind
             z = scale; Theme = t;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             SetStyle(ControlStyles.Selectable, false);
-            nameFont = new Font("Segoe UI", 11f); dimFont = new Font("Segoe UI", 9f);
+            nameFont = new Font("Segoe UI", 11.25f); dimFont = new Font("Segoe UI", 9f);
             BackColor = t.Back;
         }
 
         int S(int v) { return (int)Math.Round(v * z); }
-        int RowH { get { return S(50); } }
+        int RowH { get { return S(52); } }
         int Rows { get { return Math.Max(1, Height / RowH); } }
         int MaxTop { get { return Math.Max(0, Items.Count - Rows); } }
         public Hit Selected { get { return sel >= 0 && sel < Items.Count ? Items[sel] : null; } }
+
+        // Thay cho đường kẻ ngang: nội dung tan dần vào kính ở mép cuộn
+        public void SetBackground(Bitmap whole)
+        {
+            Rectangle r = Rectangle.Intersect(Bounds, new Rectangle(0, 0, whole.Width, whole.Height));
+            if (glass != null) { glass.Dispose(); fadeTop.Dispose(); fadeBottom.Dispose(); glass = null; }
+            if (r.Width < 1 || r.Height < S(20)) return;
+            glass = whole.Clone(r, PixelFormat.Format32bppRgb);
+            fadeTop = Strip(0, true); fadeBottom = Strip(glass.Height - S(18), false);
+            Invalidate();
+        }
+
+        Bitmap Strip(int y, bool top)
+        {
+            int h = S(18);
+            Bitmap b = new Bitmap(glass.Width, h, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(b))
+                for (int i = 0; i < h; i++)
+                    using (ImageAttributes a = new ImageAttributes())
+                    {
+                        float t = (i + 0.5f) / h;
+                        a.SetColorMatrix(new ColorMatrix { Matrix33 = top ? 1 - t : t });
+                        g.DrawImage(glass, new Rectangle(0, i, glass.Width, 1), 0, y + i, glass.Width, 1, GraphicsUnit.Pixel, a);
+                    }
+            return b;
+        }
 
         public void SetItems(List<Hit> items, string[] words, bool keep)
         {
@@ -153,57 +162,71 @@ namespace SuperFind
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(Theme.Back);
+            if (glass != null) g.DrawImageUnscaled(glass, 0, 0); else g.Clear(Theme.Back);
             if (Items.Count == 0)
             {
                 TextRenderer.DrawText(g, EmptyText, nameFont, ClientRectangle, Theme.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
                 return;
             }
-            int h = RowH, ic = S(32), right = S(130);
+            int h = RowH, ic = S(32), right = S(120), pad = S(12);
             for (int i = top; i < Items.Count && (i - top) * h < Height; i++)
             {
                 Hit it = Items[i];
                 int y = (i - top) * h;
-                if (i == sel) using (SolidBrush b = new SolidBrush(Theme.Row)) g.FillRectangle(b, 0, y, Width, h);
+                if (i == sel) Glass.FillRound(g, Theme.Select, new RectangleF(0, y + 1, Width - S(10), h - 2), S(18));
                 Bitmap bmp = Icons == null ? null : Icons.Get(it);
                 if (bmp != null)
                 {
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(bmp, new Rectangle(S(16), y + (h - ic) / 2, ic, ic));
+                    g.DrawImage(bmp, new Rectangle(pad, y + (h - ic) / 2, ic, ic));
                 }
-                int x = S(60), w = Width - x - right - S(20);
-                Rectangle rn = new Rectangle(x, y + S(5), w, S(22));
-                DrawMarks(g, it.Name, rn);
-                TextRenderer.DrawText(g, it.Name, nameFont, rn, it.Missing ? Theme.Dim : Theme.Text, Tf | TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, it.Dir, dimFont, new Rectangle(x, y + S(27), w, S(18)), Theme.Dim, Tf | TextFormatFlags.PathEllipsis);
+                int x = pad + ic + S(12), w = Width - x - right - S(36);
+                Rectangle rn = new Rectangle(x, y + S(6), w, S(22));
+                DrawName(g, it.Name, rn, it.Missing ? Theme.Dim : Theme.Text);
+                TextRenderer.DrawText(g, it.Dir, dimFont, new Rectangle(x, y + S(28), w, S(18)), Theme.Dim, Tf | TextFormatFlags.PathEllipsis);
                 if (it.AppId != null || !it.Loaded) continue;
-                Rectangle r1 = new Rectangle(Width - right - S(14), y + S(5), right, S(22)), r2 = new Rectangle(r1.X, y + S(27), right, S(18));
+                Rectangle r1 = new Rectangle(Width - right - S(24), y + S(6), right, S(22)), r2 = new Rectangle(r1.X, y + S(28), right, S(18));
                 if (it.Missing) { TextRenderer.DrawText(g, "không còn", dimFont, r1, Theme.Dim, Tf | TextFormatFlags.Right); continue; }
                 if (it.Denied) { TextRenderer.DrawText(g, "bị chặn quyền", dimFont, r1, Theme.Dim, Tf | TextFormatFlags.Right); continue; }
                 if (it.Time.Year > 1601) TextRenderer.DrawText(g, it.Time.ToString("dd/MM/yyyy HH:mm"), dimFont, r1, Theme.Dim, Tf | TextFormatFlags.Right);
                 if (!it.IsDir) TextRenderer.DrawText(g, SizeText(it.Size), dimFont, r2, Theme.Dim, Tf | TextFormatFlags.Right);
             }
+            if (glass != null)
+            {
+                if (top > 0) g.DrawImageUnscaled(fadeTop, 0, 0);
+                if (top < MaxTop) g.DrawImageUnscaled(fadeBottom, 0, Height - fadeBottom.Height);
+            }
             Rectangle bar = Bar();
-            if (!bar.IsEmpty) using (SolidBrush b = new SolidBrush(Color.FromArgb(120, Theme.Dim))) g.FillRectangle(b, bar);
+            if (!bar.IsEmpty) Glass.FillRound(g, Color.FromArgb(110, Theme.Dim), new RectangleF(bar.X + S(2), bar.Y, S(4), bar.Height), S(2));
         }
 
-        // Tô nền chỗ khớp. Tên đã bỏ dấu có thể ngắn hơn tên gốc nên phải dò lại vị trí.
-        void DrawMarks(Graphics g, string name, Rectangle r)
+        // Chỗ khớp được đổi màu chữ thay vì tô nền. Tên đã bỏ dấu có thể ngắn hơn tên gốc nên phải dò lại vị trí.
+        void DrawName(Graphics g, string name, Rectangle r, Color color)
         {
             List<int> pos = new List<int>();
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
             for (int i = 0; i < name.Length; i++) { char c = Folder.Char(name[i]); if (c != 0) { sb.Append(c); pos.Add(i); } }
             pos.Add(name.Length);
             string f = sb.ToString();
-            using (SolidBrush b = new SolidBrush(Theme.Mark))
+            using (Region hit = new Region(Rectangle.Empty))
+            using (Region rest = new Region(r))
+            {
                 foreach (string w in Words)
                 {
                     int p = f.IndexOf(w, StringComparison.Ordinal);
                     if (p < 0) continue;
-                    int a = Measure(g, name.Substring(0, pos[p])), z2 = Measure(g, name.Substring(0, pos[p + w.Length]));
+                    int a = Measure(g, name.Substring(0, pos[p])), b = Measure(g, name.Substring(0, pos[p + w.Length]));
                     if (a >= r.Width) continue;
-                    g.FillRectangle(b, r.X + a, r.Y + S(1), Math.Min(z2, r.Width) - a, r.Height - S(2));
+                    Rectangle m = new Rectangle(r.X + a, r.Y, Math.Min(b, r.Width) - a, r.Height);
+                    hit.Union(m); rest.Exclude(m);
                 }
+                TextFormatFlags fl = Tf | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping;
+                g.SetClip(rest, CombineMode.Replace);
+                TextRenderer.DrawText(g, name, nameFont, r, color, fl);
+                g.SetClip(hit, CombineMode.Replace);
+                TextRenderer.DrawText(g, name, nameFont, r, Theme.Accent, fl);
+                g.ResetClip();
+            }
         }
         int Measure(Graphics g, string s) { return s.Length == 0 ? 0 : TextRenderer.MeasureText(g, s, nameFont, new Size(int.MaxValue, 100), Tf).Width; }
     }
@@ -220,13 +243,22 @@ namespace SuperFind
 
         readonly Engine engine;
         readonly AppList apps;
-        readonly Theme theme = Theme.Current();
+        Theme theme;
         readonly float z;
-        readonly TextBox box = new TextBox();
+        readonly GlassBox box = new GlassBox();
         readonly ResultList list;
-        readonly Label[] tabs = new Label[FilterNames.Length];
-        readonly Label status = new Label();
-        readonly LinkLabel grant = new LinkLabel();
+        readonly Rectangle[] tabs = new Rectangle[FilterNames.Length];
+        readonly Font tabFont = new Font("Segoe UI Semibold", 9.25f), smallFont = new Font("Segoe UI", 9f), boxFont = new Font("Segoe UI", 17f);
+        Rectangle grantArea;
+        string status = "";
+        bool grantShown;
+        int hover = -1;
+        // Tấm kính
+        readonly Shadow shadow;
+        readonly System.Windows.Forms.Timer motion = new System.Windows.Forms.Timer();
+        readonly Stopwatch motionClock = new Stopwatch();
+        int motionFrom, motionTo;
+        Glass glass; Bitmap pane;
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly ToolStripMenuItem autostart = new ToolStripMenuItem("Khởi động cùng Windows");
@@ -246,64 +278,45 @@ namespace SuperFind
         FileIndex seenIndex; int seenChanges = -1, seenApps = -1;
         int lastTotal; double lastMs;
 
-        public MainForm(Engine engine, AppList apps)
+        const int BarH = 64, FullH = 616, ListTop = 106, FootH = 38, Corner = 32;
+
+        public MainForm(Engine engine, AppList apps) : this(engine, apps, Theme.Current()) { }
+        public MainForm(Engine engine, AppList apps, Theme look)
         {
-            this.engine = engine; this.apps = apps;
+            this.engine = engine; this.apps = apps; theme = look;
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) z = g.DpiX / 96f;
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false; KeyPreview = true; StartPosition = FormStartPosition.Manual;
             Text = "SuperFind"; BackColor = theme.Back; ForeColor = theme.Text;
             Icon = MakeIcon();
-            ClientSize = new Size(S(860), S(590));
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+            ClientSize = new Size(S(760), S(BarH));
+            shadow = new Shadow(z);
 
-            box.BorderStyle = BorderStyle.None; box.Font = new Font("Segoe UI", 18f);
+            box.BorderStyle = BorderStyle.None; box.Font = boxFont;
             box.BackColor = theme.Back; box.ForeColor = theme.Text;
-            box.SetBounds(S(20), S(16), S(820), S(36));
-            box.TextChanged += delegate { pending = null; autoSelected = false; Ask(); };
+            box.SetBounds(S(58), (S(BarH) - box.PreferredHeight) / 2, S(760 - 58 - 28), box.PreferredHeight);
+            box.TextChanged += delegate { pending = null; autoSelected = false; box.Invalidate(); Fit(); Ask(); };
             box.MouseDown += delegate { autoSelected = false; };
-            box.HandleCreated += delegate { SendMessage(box.Handle, 0x1501, (IntPtr)1, "Gõ tên ứng dụng, file hoặc thư mục…"); };
             Controls.Add(box);
 
-            int x = S(16);
+            int x = S(20);
             for (int i = 0; i < tabs.Length; i++)
             {
-                Label t = new Label();
-                int k = i;
-                t.Text = FilterNames[i]; t.Font = new Font("Segoe UI", 9.5f); t.TextAlign = ContentAlignment.MiddleCenter; t.Cursor = Cursors.Hand;
-                int w = TextRenderer.MeasureText(t.Text, t.Font).Width + S(18);
-                t.SetBounds(x, S(62), w, S(26)); x += w + S(4);
-                t.Click += delegate { SetFilter((Filter)k); };
-                tabs[i] = t; Controls.Add(t);
+                int w = TextRenderer.MeasureText(FilterNames[i], tabFont).Width + S(16);
+                tabs[i] = new Rectangle(x, S(66), w, S(28)); x += w;
             }
 
             list = new ResultList(z, theme);
-            list.SetBounds(1, S(96), ClientSize.Width - 2, ClientSize.Height - S(96) - S(32));
+            list.SetBounds(S(12), S(ListTop), S(760 - 24 + 6), S(FullH - ListTop - FootH));
             list.Icons = new IconLoader(S(32), delegate { Post(list.Invalidate); });
             list.Activated += delegate(Hit h) { Open(h, false); };
             list.Menu += ShowMenu;
             Controls.Add(list);
+            motion.Interval = 10; motion.Tick += delegate { MotionStep(); };
 
-            status.Font = new Font("Segoe UI", 9f); status.ForeColor = theme.Dim; status.TextAlign = ContentAlignment.MiddleLeft; status.AutoEllipsis = true;
-            status.UseMnemonic = false;
-            status.SetBounds(S(16), ClientSize.Height - S(29), S(570), S(26));
-            Controls.Add(status);
-            grant.Text = "Cấp quyền xem toàn bộ máy"; grant.Font = status.Font; grant.LinkColor = grant.ActiveLinkColor = theme.Accent;
-            grant.LinkBehavior = LinkBehavior.HoverUnderline; grant.TextAlign = ContentAlignment.MiddleRight; grant.Visible = false;
-            grant.SetBounds(ClientSize.Width - S(250), status.Top, S(234), S(26));
-            grant.LinkClicked += delegate { GrantFull(); };
-            Controls.Add(grant);
-
-            Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen p = new Pen(theme.Line))
-                {
-                    e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
-                    e.Graphics.DrawLine(p, 0, S(95), Width, S(95));
-                    e.Graphics.DrawLine(p, 0, ClientSize.Height - S(31), Width, ClientSize.Height - S(31));
-                }
-            };
-
+            box.HandleCreated += delegate { Cue(); };
             BuildTray();
             SetFilter(Filter.All);
             timer.Interval = 1000; timer.Tick += delegate { OnTimer(); }; timer.Start();
@@ -313,9 +326,121 @@ namespace SuperFind
 
         int S(int v) { return (int)Math.Round(v * z); }
 
+        void Cue() { SendMessage(box.Handle, 0x1501, (IntPtr)1, "Tìm ứng dụng, file, thư mục" + (hotkey == "" ? "" : "   ·   " + hotkey)); }
+
         protected override CreateParams CreateParams
         {
-            get { CreateParams p = base.CreateParams; p.ClassStyle |= 0x20000; p.ExStyle |= 0x80; return p; } // đổ bóng, ẩn khỏi Alt+Tab
+            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80; return p; } // ẩn khỏi Alt+Tab
+        }
+
+        // ---------- Tấm kính ----------
+
+        // Chụp phần màn hình phía sau. Phải gọi khi cửa sổ đang ẩn, nếu không sẽ chụp chính nó.
+        void TakeBackdrop()
+        {
+            int m = Glass.Margin(z), w = Width, h = S(FullH);
+            if (theme.Solid) { glass = new Glass(null, w, h, z, theme); return; }
+            using (Bitmap b = new Bitmap(w + 2 * m, h + 2 * m, PixelFormat.Format32bppRgb))
+            {
+                Bitmap use = b;
+                try { using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(Left - m, Top - m, 0, 0, b.Size); }
+                catch (Win32Exception) { use = null; } // màn hình đang khoá: dùng nền đặc
+                glass = new Glass(use, w, h, z, theme);
+            }
+        }
+
+        // Dựng lại kính theo chiều cao hiện tại
+        void Shape()
+        {
+            if (glass == null) return;
+            Bitmap old = pane;
+            pane = glass.Render(Height, S(Corner));
+            if (old != null) old.Dispose();
+            using (GraphicsPath p = Glass.Round(new RectangleF(-0.5f, -0.5f, Width + 1, Height + 1), S(Corner)))
+            {
+                Region prev = Region;
+                Region = new Region(p);
+                if (prev != null) prev.Dispose();
+            }
+            box.SetBackground(pane);
+            bool open = Height > S(ListTop + FootH);
+            if (open) list.Height = Height - S(ListTop + FootH);
+            list.Visible = open;
+            if (open) list.SetBackground(pane);
+            if (Visible && !Program.Snapshot) shadow.Place(this, S(Corner));
+            Invalidate();
+        }
+
+        // Chưa gõ gì thì chỉ là một thanh tìm kiếm; gõ vào thì mở rộng xuống dưới
+        void Fit()
+        {
+            int to = S(box.TextLength > 0 ? FullH : BarH);
+            if (to == motionTo && (motion.Enabled || Height == to)) return;
+            motionFrom = Height; motionTo = to;
+            if (!Visible || Program.Snapshot || !SystemInformation.IsMenuAnimationEnabled) { motion.Stop(); Height = to; Shape(); return; }
+            motionClock.Restart(); motion.Start();
+        }
+
+        // Lò xo tắt dần tới hạn: nhanh lúc đầu, dừng êm, không nảy; gõ/xoá giữa chừng thì đi tiếp từ vị trí hiện tại
+        void MotionStep()
+        {
+            double t = motionClock.Elapsed.TotalSeconds * 30;
+            double left = (1 + t) * Math.Exp(-t);
+            int h = left < 0.004 ? motionTo : (int)Math.Round(motionTo + (motionFrom - motionTo) * left);
+            if (h == motionTo) motion.Stop();
+            if (h != Height) { Height = h; Shape(); Update(); }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            if (pane == null) { g.Clear(theme.Back); return; }
+            g.DrawImageUnscaled(pane, 0, 0);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (Pen p = new Pen(theme.Dim, 2.2f * z))
+            {
+                p.StartCap = p.EndCap = LineCap.Round;
+                float cx = S(24), cy = S(BarH) / 2f - S(10);
+                g.DrawEllipse(p, cx, cy, 13 * z, 13 * z);
+                g.DrawLine(p, cx + 11.5f * z, cy + 11.5f * z, cx + 18 * z, cy + 18 * z);
+            }
+            if (Height <= S(ListTop + FootH)) return;
+            const TextFormatFlags fl = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+            Rectangle track = Rectangle.Union(tabs[0], tabs[tabs.Length - 1]);
+            Glass.FillRound(g, theme.Track, track, track.Height / 2f);
+            for (int i = 0; i < tabs.Length; i++)
+            {
+                bool on = i == (int)filter;
+                if (on || i == hover) Glass.FillRound(g, on ? (theme.Dark ? Color.FromArgb(48, 255, 255, 255) : Color.FromArgb(200, 255, 255, 255)) : theme.Track, Rectangle.Inflate(tabs[i], -S(2), -S(2)), S(12));
+                TextRenderer.DrawText(g, FilterNames[i], tabFont, tabs[i], on ? theme.Text : theme.Dim, fl | TextFormatFlags.HorizontalCenter);
+            }
+            int fy = Height - S(FootH) + S(5), fh = S(22);
+            string right = grantShown ? "Cấp quyền xem toàn bộ máy" : "Enter Mở      Ctrl+Enter Thư mục      Ctrl+C Chép";
+            int rw = TextRenderer.MeasureText(g, right, smallFont).Width;
+            grantArea = new Rectangle(Width - S(26) - rw, fy, rw, fh);
+            TextRenderer.DrawText(g, right, smallFont, grantArea, grantShown ? theme.Accent : theme.Dim, fl | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, status, smallFont, new Rectangle(S(24), fy, grantArea.X - S(36), fh), theme.Dim, fl | TextFormatFlags.EndEllipsis);
+        }
+
+        int TabAt(Point p) { return Array.FindIndex(tabs, delegate(Rectangle r) { return r.Contains(p); }); }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int h = TabAt(e.Location);
+            if (h != hover) { hover = h; Invalidate(); }
+            Cursor = h >= 0 || (grantShown && grantArea.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
+        }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (hover >= 0) { hover = -1; Invalidate(); } }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            int h = TabAt(e.Location);
+            if (h >= 0) SetFilter((Filter)h);
+            else if (grantShown && grantArea.Contains(e.Location)) GrantFull();
+            box.Focus();
         }
 
         public static Icon MakeIcon()
@@ -370,6 +495,7 @@ namespace SuperFind
                 if (RegisterHotKey(Handle, 1, 0x4001, 0x20)) hotkey = "Alt+Space";
                 else if (RegisterHotKey(Handle, 1, 0x4006, 0x20)) hotkey = "Ctrl+Shift+Space";
                 tray.Text = "SuperFind" + (hotkey == "" ? "" : " – " + hotkey);
+                Cue();
             }
         }
 
@@ -377,6 +503,7 @@ namespace SuperFind
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x133 && box.Color(ref m)) return;
             if (m.Msg == 0x312) { if (Visible && ContainsFocus) HideNow(); else Reveal(); return; }
             base.WndProc(ref m);
         }
@@ -391,16 +518,26 @@ namespace SuperFind
         public void Reveal()
         {
             shown = true;
-            Rectangle a = Screen.FromPoint(Cursor.Position).WorkingArea;
-            Location = new Point(a.X + (a.Width - Width) / 2, a.Y + Math.Max(0, (a.Height - Height) / 3));
+            if (!Visible)
+            {
+                Rectangle a = Screen.FromPoint(Cursor.Position).WorkingArea;
+                Location = new Point(a.X + (a.Width - Width) / 2, a.Y + Math.Max(0, (a.Height - S(FullH)) / 3));
+                Theme now = Theme.Current();
+                if (now.Dark != theme.Dark || now.Solid != theme.Solid) { theme = list.Theme = now; box.ForeColor = now.Text; box.BackColor = now.Back; }
+                motion.Stop();
+                Height = motionTo = S(box.TextLength > 0 ? FullH : BarH);
+                TakeBackdrop();
+                Shape();
+            }
             engine.Fast = true; apps.RefreshIfOld();
             Show(); WindowState = FormWindowState.Normal;
+            shadow.Place(this, S(Corner));
             SetForegroundWindow(Handle); Activate();
             box.Focus(); box.SelectAll(); autoSelected = true;
             OnTimer();
         }
 
-        void HideNow() { engine.Fast = false; Hide(); }
+        void HideNow() { engine.Fast = false; motion.Stop(); Hide(); shadow.Hide(); glass = null; }
 
         protected override void OnDeactivate(EventArgs e)
         {
@@ -423,6 +560,7 @@ namespace SuperFind
             quitting = true;
             base.OnFormClosed(e);
             tray.Visible = false;
+            shadow.Close();
             engine.Stop();
         }
 
@@ -481,7 +619,7 @@ namespace SuperFind
 
         void Open(Hit h, bool admin) { Try(delegate { ShellOps.Open(h, admin); HideNow(); }); }
         void RevealItem(Hit h) { Try(delegate { ShellOps.Reveal(h); HideNow(); }); }
-        void CopyPath(Hit h) { Try(delegate { Clipboard.SetText(h.Path); status.Text = "Đã chép: " + h.Path; }); }
+        void CopyPath(Hit h) { Try(delegate { Clipboard.SetText(h.Path); SetStatus("Đã chép: " + h.Path); }); }
 
         void ShowMenu(Hit h, Point p)
         {
@@ -531,12 +669,7 @@ namespace SuperFind
         void SetFilter(Filter f)
         {
             filter = f;
-            for (int i = 0; i < tabs.Length; i++)
-            {
-                bool on = i == (int)f;
-                tabs[i].BackColor = on ? theme.Row : theme.Back;
-                tabs[i].ForeColor = on ? theme.Accent : theme.Dim;
-            }
+            Invalidate();
             pending = null;
             Ask();
         }
@@ -599,15 +732,14 @@ namespace SuperFind
             bool keep = text == shownText && f == shownFilter; // cùng câu tìm = làm mới tự động
             shownText = text; shownFilter = f; shownGen = my;
             lastTotal = r.Total; lastMs = r.Ms;
-            list.EmptyText = q.Empty
-                ? "Gõ một từ khoá, không cần dấu.\n\nEnter mở   ·   Ctrl+Enter mở thư mục chứa   ·   Ctrl+C chép đường dẫn   ·   Tab đổi bộ lọc   ·   Esc ẩn"
-                    + (hotkey == "" ? "" : "\n\nGọi lại bất cứ lúc nào bằng " + hotkey)
-                : engine.Scanning ? "Chưa thấy, đang quét tiếp…" : "Không tìm thấy";
+            list.EmptyText = q.Empty ? "" : engine.Scanning ? "Chưa thấy, đang quét tiếp…" : "Không tìm thấy";
             list.SetItems(r.Hits, q.Words.ToArray(), keep);
             ShowStatus();
             Action<Hit> p = pending; pending = null;
             if (p != null && Visible && list.Selected != null) p(list.Selected);
         }
+
+        void SetStatus(string s) { if (s != status) { status = s; Invalidate(); } }
 
         void ShowStatus()
         {
@@ -619,8 +751,9 @@ namespace SuperFind
             else if (engine.Scanning) s += " · đang quét ổ đĩa…";
             string note = engine.Notice;
             if (note != null) s = note;
-            status.Text = s;
-            grant.Visible = !granting && !ix.Full;
+            bool g = !granting && !ix.Full;
+            if (g != grantShown) { grantShown = g; Invalidate(); }
+            SetStatus(s);
         }
 
         void OnTimer()
@@ -642,16 +775,29 @@ namespace SuperFind
             catch (InvalidOperationException) { } // cửa sổ vừa đóng
         }
 
-        // Dùng cho kiểm thử: chụp giao diện với một từ khoá, không đưa cửa sổ lên màn hình
-        public Bitmap Snap(string text, Filter f)
+        // Dùng cho kiểm thử: ghép tấm kính lên một ảnh nền cho sẵn, không đưa cửa sổ lên màn hình
+        public Bitmap Snap(string text, Filter f, Bitmap desk)
         {
+            int m = Glass.Margin(z), full = S(FullH), left = (desk.Width - Width) / 2, up = (desk.Height - full) / 3;
             Location = new Point(-5000, -5000); shown = true;
-            Show(); box.Text = text; SetFilter(f);
+            using (Bitmap b = desk.Clone(new Rectangle(left - m, up - m, Width + 2 * m, full + 2 * m), PixelFormat.Format32bppRgb)) glass = new Glass(b, Width, full, z, theme);
+            Cue();
+            Height = S(BarH); Shape(); Show();
+            box.Text = text; SetFilter(f); Shape();
             Stopwatch sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < 2500) { Application.DoEvents(); Thread.Sleep(20); }
-            Bitmap b = new Bitmap(Width, Height);
-            DrawToBitmap(b, new Rectangle(0, 0, Width, Height));
-            return b;
+            Bitmap r = new Bitmap(desk);
+            using (Bitmap own = new Bitmap(Width, Height))
+            using (Bitmap sh = Shadow.Draw(Width, Height, S(Corner), z))
+            using (Graphics g = Graphics.FromImage(r))
+            using (GraphicsPath p = Glass.Round(new RectangleF(left - 0.5f, up - 0.5f, Width + 1, Height + 1), S(Corner)))
+            {
+                DrawToBitmap(own, new Rectangle(0, 0, Width, Height));
+                g.DrawImageUnscaled(sh, left - Shadow.Pad(z), up - Shadow.Pad(z));
+                g.SetClip(p);
+                g.DrawImageUnscaled(own, left, up);
+            }
+            return r;
         }
     }
 }

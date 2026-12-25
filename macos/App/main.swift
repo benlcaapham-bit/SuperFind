@@ -151,7 +151,10 @@ if args.count == 5 && args[1] == "--snap" { // --snap <thư mục cần quét> <
     e.use(ix)
     let list = AppList()
     list.load()
+    e.pretendStarted()
+    if ProcessInfo.processInfo.environment["DARK"] != nil { app.appearance = NSAppearance(named: .darkAqua) }
     let ui = Controller(engine: e, apps: list)
+    ui.hotkey = "⌥Space"
     ui.snap(args[3], args[4])
     exit(0)
 }

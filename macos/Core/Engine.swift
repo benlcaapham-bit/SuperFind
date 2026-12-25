@@ -279,6 +279,8 @@ final class Engine {
         wake.signal()
         _ = done.wait(timeout: .now() + 8)
     }
+    /// Dùng cho kiểm thử giao diện
+    func pretendStarted() { sync { _started = true } }
     func use(_ ix: FileIndex) { sync { _current = ix } }
 
     // Không lưu được (đầy ổ…) thì chỉ mục trong RAM vẫn tốt: báo rồi thử lại sau
