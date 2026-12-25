@@ -32,7 +32,7 @@ final class AppList {
         for p in paths {
             let file = ((p as NSString).lastPathComponent as NSString).deletingPathExtension
             // /Applications/Safari.app chỉ là liên kết tới bản trong /System
-            if !seen.insert(URL(fileURLWithPath: p).resolvingSymlinksInPath().path).inserted { continue }
+            if !seen.insert(URL(fileURLWithPath: p).resolvingSymlinksInPath().path + "\n" + file).inserted { continue }
             var shown = fm.displayName(atPath: p)
             if shown.hasSuffix(".app") { shown.removeLast(4) }
             let f = Fold.string(file)
