@@ -1,8 +1,8 @@
 # SuperFind
 
-Tìm ứng dụng, file và thư mục trên Windows 10 gần như tức thì, chỉ bằng một từ khoá. Trên máy có 1,27 triệu mục (SSD + HDD), mỗi lần tìm mất khoảng 4–19 ms.
+Tìm ứng dụng, file và thư mục trên Windows 10 và macOS 13+ gần như tức thì, chỉ bằng một từ khoá. Trên máy Windows có 1,27 triệu mục (SSD + HDD), mỗi lần tìm mất khoảng 4–19 ms.
 
-## Cài đặt
+## Cài đặt trên Windows
 
 Không cần cài thêm gì: trình biên dịch có sẵn trong Windows (.NET Framework 4.8).
 
@@ -10,7 +10,19 @@ Không cần cài thêm gì: trình biên dịch có sẵn trong Windows (.NET F
 2. Mở `windows/SuperFind.exe`. Lần đầu app quét các ổ đĩa (khoảng một phút hoặc hơn, tuỳ máy) và tìm được ngay trên phần đã quét.
 3. Muốn thấy cả các thư mục bị Windows chặn, bấm **Cấp quyền xem toàn bộ máy**. Một tiến trình phụ quét bằng quyền quản trị rồi thoát; app chính luôn chạy quyền thường.
 
-## Cách dùng
+## Cài đặt trên macOS
+
+> Bản macOS chưa được biên dịch và chạy thử trên máy Mac.
+
+1. Cài Command Line Tools: `xcode-select --install`.
+2. Chạy `bash macos/build.sh`, rồi kéo `macos/build/SuperFind.app` vào thư mục Applications và mở.
+3. App sẽ hỏi quyền **Truy cập toàn bộ ổ đĩa**. Bật SuperFind trong Cài đặt hệ thống rồi mở lại app. Không cấp thì app chỉ quét phần được phép.
+
+App chỉ ký tạm (ad-hoc): mỗi lần build lại phải cấp quyền lại, và mang sang máy Mac khác thì macOS sẽ chặn lần mở đầu tiên.
+
+Phím trên Mac: ⌥Space gọi / ẩn, ↩ mở, ⌘↩ hiện trong Finder, ⌘C chép đường dẫn, ⇥ đổi bộ lọc, esc ẩn.
+
+## Cách dùng (Windows)
 
 | Phím | Tác dụng |
 |---|---|
@@ -33,15 +45,17 @@ Không cần cài thêm gì: trình biên dịch có sẵn trong Windows (.NET F
 - `windows/src/Shell.cs`: danh sách ứng dụng, icon, mở file.
 - `windows/src/Ui.cs`, `windows/src/Program.cs`: giao diện và khởi động.
 
-Chỉ mục lưu ở `%LocalAppData%\SuperFind`. App không gửi gì ra mạng.
+Bản macOS dùng cùng cách tìm và chấm điểm (`macos/Core`), nhưng theo dõi thay đổi bằng FSEvents và có giao diện AppKit riêng (`macos/App`).
+
+Chỉ mục lưu ở `%LocalAppData%\SuperFind` (Windows) hoặc `~/Library/Application Support/SuperFind` (macOS). App không gửi gì ra mạng.
 
 ## Giới hạn
 
 - Tìm theo tên, không tìm nội dung bên trong file.
-- Chỉ quét ổ cố định, không quét USB và ổ mạng.
+- Chỉ quét ổ cố định, không quét USB, ổ gắn ngoài và ổ mạng.
 - Ổ không có nhật ký NTFS (exFAT, FAT32) được so lại mỗi 15 phút.
 - Thay đổi trong các thư mục bị chặn chỉ cập nhật khi quét lại bằng quyền quản trị.
 
 ## Kiểm thử
 
-Chạy `windows/test.cmd`. Kiểm thử tạo và chuyển file thật, chỉ trong thư mục `test-work`.
+Chạy `windows/test.cmd` hoặc `bash macos/build.sh test`. Kiểm thử tạo và chuyển file thật, chỉ trong thư mục `test-work`.
