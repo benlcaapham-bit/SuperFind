@@ -1,8 +1,8 @@
 # SuperFind
 
-Tìm ứng dụng, file và thư mục trên Windows 10 và macOS 13+ gần như tức thì, chỉ bằng một từ khoá. Trên máy Windows có 1,27 triệu mục (SSD + HDD), mỗi lần tìm mất khoảng 4–19 ms.
+Tìm ứng dụng, file và thư mục trên Windows 10 gần như tức thì, chỉ bằng một từ khoá. Trên máy có 1,27 triệu mục (SSD + HDD), mỗi lần tìm mất khoảng 4–19 ms.
 
-## Cài đặt trên Windows
+## Cài đặt
 
 Không cần cài thêm gì: trình biên dịch có sẵn trong Windows (.NET Framework 4.8).
 
@@ -10,19 +10,7 @@ Không cần cài thêm gì: trình biên dịch có sẵn trong Windows (.NET F
 2. Mở `windows/SuperFind.exe`. Lần đầu app quét các ổ đĩa (khoảng một phút hoặc hơn, tuỳ máy) và tìm được ngay trên phần đã quét.
 3. Muốn thấy cả các thư mục bị Windows chặn, bấm **Cấp quyền xem toàn bộ máy**. Một tiến trình phụ quét bằng quyền quản trị rồi thoát; app chính luôn chạy quyền thường.
 
-## Cài đặt trên macOS
-
-> Bản macOS được build và kiểm thử tự động trên máy Mac của GitHub, nhưng chưa được dùng thử bằng tay.
-
-1. Cài Command Line Tools: `xcode-select --install`.
-2. Chạy `bash macos/build.sh`, rồi kéo `macos/build/SuperFind.app` vào thư mục Applications và mở.
-3. App sẽ hỏi quyền **Truy cập toàn bộ ổ đĩa**. Bật SuperFind trong Cài đặt hệ thống rồi mở lại app. Không cấp thì app chỉ quét phần được phép.
-
-App chỉ ký tạm (ad-hoc): mỗi lần build lại phải xoá SuperFind khỏi danh sách quyền (nút −) rồi thêm lại, và mang sang máy Mac khác thì macOS sẽ chặn lần mở đầu tiên.
-
-Phím trên Mac: ⌥Space gọi / ẩn, ↩ mở, ⌘↩ hiện trong Finder, ⌘C chép đường dẫn, ⇥ đổi bộ lọc, esc ẩn. Đổi phím gọi trong menu kính lúp → Phím gọi nhanh.
-
-## Cách dùng (Windows)
+## Cách dùng
 
 | Phím | Tác dụng |
 |---|---|
@@ -43,11 +31,17 @@ Phím trên Mac: ⌥Space gọi / ẩn, ↩ mở, ⌘↩ hiện trong Finder, �
 - `windows/src/Indexer.cs`: quét ổ đĩa, sau đó đọc nhật ký thay đổi NTFS (USN journal) để biết thư mục nào vừa đổi và chỉ liệt kê lại thư mục đó.
 - `windows/src/FileIndex.cs`: giữ mọi tên file trong các mảng phẳng trong RAM, quét song song và chấm điểm.
 - `windows/src/Shell.cs`: danh sách ứng dụng, icon, mở file.
+- `windows/src/Glass.cs`: tấm kính, bóng đổ, ô gõ chữ trong suốt.
 - `windows/src/Ui.cs`, `windows/src/Program.cs`: giao diện và khởi động.
 
-Bản macOS dùng cùng cách tìm và chấm điểm (`macos/Core`), nhưng theo dõi thay đổi bằng FSEvents và có giao diện AppKit riêng (`macos/App`).
+Chỉ mục lưu ở `%LocalAppData%\SuperFind`. App không gửi gì ra mạng.
 
-Chỉ mục lưu ở `%LocalAppData%\SuperFind` (Windows) hoặc `~/Library/Application Support/SuperFind` (macOS). App không gửi gì ra mạng.
+## Giao diện kính
+
+Lấy cảm hứng từ Liquid Glass của Apple: chỉ một tấm kính nổi, nội dung nằm thẳng trên đó, chưa gõ gì thì chỉ là một thanh tìm kiếm.
+
+- Windows không có sẵn hiệu ứng này nên app tự dựng (`windows/src/Glass.cs`). Mỗi lần mở, app chụp phần màn hình phía sau cửa sổ, làm mờ và bẻ cong ở viền. Ảnh gốc chỉ nằm trong RAM và bị bỏ khi cửa sổ ẩn. Nền không chuyển động theo khi cửa sổ đang mở.
+- Kính tự đậm lên khi hình nền làm chữ khó đọc; kiểm thử yêu cầu tương phản tối thiểu 4,5:1. Tắt "Transparency effects" trong Settings → Personalization → Colors thì app dùng nền đặc.
 
 ## Giới hạn
 
@@ -58,4 +52,4 @@ Chỉ mục lưu ở `%LocalAppData%\SuperFind` (Windows) hoặc `~/Library/Appl
 
 ## Kiểm thử
 
-Chạy `windows/test.cmd` hoặc `bash macos/build.sh test`. Kiểm thử tạo và chuyển file thật, chỉ trong thư mục `test-work`.
+Chạy `windows/test.cmd`. Kiểm thử tạo và chuyển file thật, chỉ trong thư mục `test-work`.
